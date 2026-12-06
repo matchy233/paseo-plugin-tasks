@@ -30,6 +30,13 @@ describe("splitting a reply around ::task lines", () => {
     ]);
   });
 
+  it("adds no empty prose rows around adjacent cards", () => {
+    expect(split(['::task{key="PROD-1"}', "", '::task{key="PROD-2"}', ""])).toEqual([
+      TASK_CARD_KIND,
+      TASK_CARD_KIND,
+    ]);
+  });
+
   it("keeps the indentation of the prose after a card", () => {
     expect(
       split(["Before", '::task{key="PROD-1"}', "", "   - child", "- sibling", ""]),
