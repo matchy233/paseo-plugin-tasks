@@ -2,6 +2,18 @@ import type { PluginTimelineTransformResult } from "@getpaseo/plugin";
 import { TASK_CARD_KIND, TASK_KEY_PATTERN, TASK_TEXT_KIND } from "./constants";
 
 const DIRECTIVE_LINE_REGEX = /^::task\{([^}]*)\}\s*$/;
+const FENCE_REGEX = /^\s*((?:[-*+]|\d{1,9}[.)])\s+)?(`{3,}|~{3,})(.*)$/;
+
+// Returns the code fence still open after this line, or null.
+function nextOpenFence(open: string | null, line: string): string | null {
+  const match = FENCE_REGEX.exec(line);
+  if (!match) return open;
+  const [, listMarker, fence = "", rest = ""] = match;
+  if (open === null) {
+    return fence.startsWith("`") && rest.includes("`") ? null : fence;
+  }
+  return !listMarker && fence.startsWith(open) && rest.trim() === "" ? null : open;
+}
 
 export interface ParsedTaskDirective {
   taskKey: string;
@@ -40,19 +52,24 @@ export function transformAssistantTaskDirectives(
   > = [];
 
   let currentTextLines: string[] = [];
+  let openFence: string | null = null;
   let foundDirective = false;
 
+  const flushText = () => {
+    // Not trim(): leading indentation is Markdown (nested lists, indented code).
+    const chunk = currentTextLines.join("\n").replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
+    if (chunk.length > 0) {
+      segments.push({ kind: "text", text: chunk });
+    }
+    currentTextLines = [];
+  };
+
   for (const line of lines) {
-    const match = DIRECTIVE_LINE_REGEX.exec(line.trim());
+    const match = openFence === null ? DIRECTIVE_LINE_REGEX.exec(line.trim()) : null;
+    openFence = nextOpenFence(openFence, line);
     if (match) {
       foundDirective = true;
-      if (currentTextLines.length > 0) {
-        const chunk = currentTextLines.join("\n").trim();
-        if (chunk.length > 0) {
-          segments.push({ kind: "text", text: chunk });
-        }
-        currentTextLines = [];
-      }
+      flushText();
       segments.push({
         kind: "directive",
         directive: parseTaskDirectiveAttributes(match[1] ?? ""),
@@ -64,12 +81,7 @@ export function transformAssistantTaskDirectives(
 
   if (!foundDirective) return undefined;
 
-  if (currentTextLines.length > 0) {
-    const chunk = currentTextLines.join("\n").trim();
-    if (chunk.length > 0) {
-      segments.push({ kind: "text", text: chunk });
-    }
-  }
+  flushText();
 
   const items: PluginTimelineTransformResult["items"] = segments.map(
     (segment): PluginTimelineTransformResult["items"][number] => {
